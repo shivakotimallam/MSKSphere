@@ -55,8 +55,8 @@
     @keyframes lotusFadeIn{0%{opacity:0;transform:scale(.85) translateY(-20px)}100%{opacity:1;transform:scale(1) translateY(0)}}
         @keyframes titleFade{0%,70%{opacity:0}100%{opacity:.85}}
   </style>
-  <link rel="preload" href="styles.min.css?v=95" as="style" onload="this.onload=null;this.rel='stylesheet'">
-  <noscript><link rel="stylesheet" href="styles.min.css?v=95"></noscript>
+  <link rel="preload" href="styles.min.css?v=108" as="style" onload="this.onload=null;this.rel='stylesheet'">
+  <noscript><link rel="stylesheet" href="styles.min.css?v=108"></noscript>
 </head>
 <body>
 
@@ -181,6 +181,7 @@
       <nav class="sidebar-nav">
         <button class="nav-btn active" data-view="dashboard" onclick="switchView('dashboard', this)"><span class="nav-icon">📊</span>Dashboard</button>
         <button class="nav-btn" data-view="tasks" onclick="switchView('tasks', this)"><span class="nav-icon">☑</span>Tasks</button>
+        <button class="nav-btn" data-view="distractions" onclick="switchView('distractions', this)"><span class="nav-icon">🔥</span>Distractions</button>
         <button class="nav-btn" data-view="calendar" onclick="switchView('calendar', this)"><span class="nav-icon">📅</span>Calendar</button>
         <button class="nav-btn" data-view="exams" onclick="switchView('exams', this)"><span class="nav-icon">🎓</span>Study</button>
         <button class="nav-btn" data-view="templates" onclick="switchView('templates', this)"><span class="nav-icon">📋</span>Templates</button>
@@ -189,6 +190,7 @@
       </nav>
       <div class="sidebar-bottom">
         <button class="nav-btn" data-view="settings" onclick="switchView('settings', this)"><span class="nav-icon">⚙</span>Settings</button>
+        <button class="nav-btn logout-nav-btn" onclick="logout()"><span class="nav-icon">🚪</span>Log Out</button>
       </div>
     </aside>
     <div class="mobile-overlay" id="mobileOverlay" onclick="closeMobileMenu()"></div>
@@ -476,6 +478,20 @@
               <div id="transactionsList" class="transactions-list"></div>
             </div>
           </div>
+        </section>
+      </section>
+
+      <section id="distractionsView" class="view-section">
+        <section class="panel">
+          <div class="panel-heading">
+            <div>
+              <h3>My Distractions</h3>
+              <p class="distraction-subtitle">Build clean-day streaks and reset them only when you get distracted.</p>
+            </div>
+            <button id="addDistractionBtn" onclick="openDistractionModal()" hidden>+ Log Distraction</button>
+          </div>
+          <div id="distractionStreakStrip" class="distraction-streak-strip"></div>
+          <div id="distractionList" class="distraction-list"></div>
         </section>
       </section>
 
@@ -925,6 +941,35 @@
     </div>
   </div>
 
+  <!-- Distraction Modals -->
+  <div id="distractionModal" class="modal">
+    <div class="modal-content">
+      <div class="modal-header"><h2 id="distractionModalTitle">Log Distraction</h2><button class="close" onclick="closeDistractionModal()" aria-label="Close">&times;</button></div>
+      <div class="modal-body">
+        <div class="form-group"><label for="distractionName">Distraction Name *</label><input type="text" id="distractionName" placeholder="e.g., Phone, Social Media, Gaming" maxlength="80"></div>
+        <div class="form-group"><label for="distractionStartDate">Start Date *</label><input type="date" id="distractionStartDate"></div>
+        <div class="form-group"><label for="distractionTargetDays">Target Days *</label><input type="number" id="distractionTargetDays" min="2" max="3650" step="1" placeholder="e.g., 7"></div>
+        <div class="form-group"><label for="distractionNote">Notes <small>(optional)</small></label><textarea id="distractionNote" rows="3" placeholder="Why are you avoiding this distraction?"></textarea></div>
+        <p id="distractionError" class="auth-error" hidden></p>
+      </div>
+      <div class="modal-footer"><button class="cancel-btn" onclick="closeDistractionModal()">Cancel</button><button class="save-btn" onclick="saveDistraction()">Save Distraction</button></div>
+    </div>
+  </div>
+
+  <div id="distractionEventModal" class="modal">
+    <div class="modal-content compact-modal">
+      <div class="modal-header"><h2>I Got Distracted</h2><button class="close" onclick="closeDistractionEventModal()" aria-label="Close">&times;</button></div>
+      <div class="modal-body">
+        <div class="form-group"><label for="eventDistractionName">Distraction</label><input type="text" id="eventDistractionName" disabled></div>
+        <div class="form-group"><label for="eventDate">Date *</label><input type="date" id="eventDate"></div>
+        <div class="form-group"><label for="eventNote">Note <small>(optional)</small></label><input type="text" id="eventNote" placeholder="What happened?" maxlength="160"></div>
+        <input type="hidden" id="eventDistractionId">
+        <p id="eventError" class="auth-error" hidden></p>
+      </div>
+      <div class="modal-footer"><button class="cancel-btn" onclick="closeDistractionEventModal()">Cancel</button><button class="save-btn" onclick="saveDistractionEvent()">Log & Reset</button></div>
+    </div>
+  </div>
+
   <!-- Template Modals -->
   <div id="createTemplateModal" class="modal">
     <div class="modal-content">
@@ -1260,6 +1305,6 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js" defer></script>
   <div id="toastContainer" class="toast-container"></div>
   <script src="js/config.js?v=5" defer></script>
-  <script src="script.min.js?v=99" defer></script>
+  <script src="script.min.js?v=108" defer></script>
 </body>
 </html>

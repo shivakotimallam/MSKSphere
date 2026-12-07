@@ -60,6 +60,10 @@ let linkExamSubjectId = null;
 let studySessions = [];
 let editingSessionId = null;
 let sessionSubjectId = null;
+let distractions = [];
+let distractionEvents = [];
+let editingDistractionId = null;
+let eventDistractionId = null;
 
 // Time picker state
 let timePickerTarget = null; // 'start' or 'end'
@@ -537,6 +541,26 @@ async function loadUserData() {
     console.log('Study sessions table may not exist yet:', error.message);
     studySessions = [];
     showToast('Study time tracking needs the study_sessions table. Please run migration_study_sessions.sql in Supabase.', 'error');
+  }
+
+  try {
+    const { data: distractionData, error: distractionError } = await window.supabase.from('distractions').select('*').eq('user_id', user.id).order('created_at', { ascending: false });
+    if (distractionError) throw distractionError;
+    distractions = distractionData || [];
+  } catch (error) {
+    console.log('Distractions table may not exist yet:', error.message);
+    distractions = [];
+    showToast('Distractions need the distractions table. Please run migration_distractions.sql in Supabase.', 'error');
+  }
+
+  try {
+    const { data: eventData, error: eventError } = await window.supabase.from('distraction_events').select('*').eq('user_id', user.id).order('entry_date', { ascending: false });
+    if (eventError) throw eventError;
+    distractionEvents = eventData || [];
+  } catch (error) {
+    console.log('Distraction events table may not exist yet:', error.message);
+    distractionEvents = [];
+    showToast('Distraction slips need the distraction_events table. Please run migration_distractions.sql in Supabase.', 'error');
   }
 
   // Hide loading indicator after essential data is loaded
@@ -1212,6 +1236,8 @@ function switchView(view, button) {
     renderTemplates();
   } else if (view === 'notes') {
     renderNotes();
+  } else if (view === 'distractions') {
+    renderDistractions();
   } else if (view === 'analytics') {
     updateAnalytics();
   } else if (view === 'exams') {
@@ -1229,6 +1255,7 @@ function switchView(view, button) {
     calendar: ['Calendar', 'Review your progress day by day.'],
     templates: ['Templates', 'Create and manage reusable timetable templates.'],
     notes: ['Notes', 'Daily reflections and expense tracking.'],
+    distractions: ['Distractions', 'Log distractions and track clean-day streaks.'],
     analytics: ['Analytics', 'Comprehensive personal performance dashboard.'],
     exams: ['Study', 'Track your upcoming exams and countdowns.'],
     settings: ['Settings', 'Manage your profile and account settings.']
@@ -5594,6 +5621,367 @@ function updateStudyAnalysis(startDate, endDate) {
     .map((sub, i) => ({ label: sub.name || 'Subject', value: Math.round((bySubject[sub.id] || 0) / 60 * 10) / 10, color: studyPalette[i % studyPalette.length] }))
     .sort((a, b) => b.value - a.value).slice(0, 8);
   renderSimpleBarChart('studyHoursChart', bars);
+}
+
+// ============================================================
+// Distractions page
+// ============================================================
+
+function distractionDateParts(dateStr) {
+  const [year, month, day] = String(dateStr || '').split('-').map(Number);
+  return { year, month, day };
+}
+
+function addDaysToDateString(dateStr, days) {
+  const { year, month, day } = distractionDateParts(dateStr);
+  const date = new Date(year, month - 1, day);
+  date.setDate(date.getDate() + days);
+  return localDateString(date);
+}
+
+function distractionDaysBetween(laterDate, earlierDate) {
+  const later = distractionDateParts(laterDate);
+  const earlier = distractionDateParts(earlierDate);
+  return Math.round((new Date(later.year, later.month - 1, later.day) - new Date(earlier.year, earlier.month - 1, earlier.day)) / 86400000);
+}
+
+function formatDistractionDate(dateStr) {
+  if (!dateStr) return 'Never';
+  const { year, month, day } = distractionDateParts(dateStr);
+  return new Date(year, month - 1, day).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function distractionEventsFor(distractionId) {
+  return distractionEvents.filter(event => event.distraction_id === distractionId)
+    .sort((a, b) => String(b.entry_date || '').localeCompare(String(a.entry_date || '')) || String(b.created_at || '').localeCompare(String(a.created_at || '')));
+}
+
+function distractionCycleState(distraction, today = localDateString()) {
+  const target = Math.max(1, parseInt(distraction.target_days, 10) || 1);
+  let streakStart = distraction.streak_start_date || distraction.start_date;
+  let completed = parseInt(distraction.completed_count, 10) || 0;
+  let completedCycles = 0;
+
+  while (streakStart && streakStart <= today) {
+    const streak = distractionDaysBetween(today, streakStart) + 1;
+    if (streak < target) break;
+    const cycleEnd = addDaysToDateString(streakStart, target - 1);
+    completed++;
+    completedCycles++;
+    streakStart = addDaysToDateString(cycleEnd, 1);
+  }
+
+  const streak = streakStart && streakStart <= today ? distractionDaysBetween(today, streakStart) + 1 : 0;
+  return {
+    streak,
+    target,
+    completed,
+    completedCycles,
+    streakStart,
+    pct: Math.min(100, Math.round((streak / target) * 100)),
+    remaining: Math.max(0, target - streak)
+  };
+}
+
+function completedCyclesBeforeDate(distraction, beforeDate) {
+  const target = Math.max(1, parseInt(distraction.target_days, 10) || 1);
+  const streakStart = distraction.streak_start_date || distraction.start_date;
+  if (!streakStart || beforeDate <= streakStart) return 0;
+  return Math.floor(distractionDaysBetween(beforeDate, streakStart) / target);
+}
+
+async function persistDistractionCycle(distraction) {
+  const { error } = await window.supabase.from('distractions')
+    .update({ streak_start_date: distraction.streak_start_date, completed_count: distraction.completed_count })
+    .eq('id', distraction.id)
+    .eq('user_id', currentUser.id);
+  if (error) showToast('Failed to update distraction streak: ' + error.message, 'error');
+}
+
+function celebrateDistractionTargets(names) {
+  showToast(`🎉 ${names.join(', ')} reached the target! Streak reset.`, 'success');
+
+  const container = document.createElement('div');
+  container.className = 'confetti-container';
+  const colors = ['#128C7E', '#25D366', '#f59e0b', '#ef4444', '#0ea5e9', '#8b5cf6', '#ec4899'];
+  for (let i = 0; i < 90; i++) {
+    const piece = document.createElement('span');
+    piece.className = 'confetti-piece';
+    piece.style.left = `${Math.random() * 100}vw`;
+    piece.style.background = colors[i % colors.length];
+    piece.style.animationDelay = `${Math.random() * 0.8}s`;
+    piece.style.transform = `rotate(${Math.random() * 360}deg)`;
+    container.appendChild(piece);
+  }
+  document.body.appendChild(container);
+  setTimeout(() => container.remove(), 3600);
+}
+
+function animateDistractionFire(el) {
+  if (!el) return;
+  el.classList.remove('fire-animate');
+  void el.offsetWidth;
+  el.classList.add('fire-animate');
+  setTimeout(() => el.classList.remove('fire-animate'), 900);
+}
+
+function toggleDistractionLogs(id, btn) {
+  const logs = document.getElementById(`distraction-logs-${id}`);
+  if (!logs) return;
+  const willOpen = logs.hidden;
+  logs.hidden = !willOpen;
+  if (btn) {
+    btn.classList.toggle('is-open', willOpen);
+    btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+  }
+}
+
+function renderDistractions() {
+  const container = document.getElementById('distractionList');
+  const strip = document.getElementById('distractionStreakStrip');
+  if (!container) return;
+
+  const addBtn = document.getElementById('addDistractionBtn');
+  if (addBtn) addBtn.hidden = true;
+  if (strip) strip.innerHTML = '';
+
+  if (!distractions.length) {
+    container.innerHTML = `
+      <div class="distraction-empty">
+        <span class="empty-icon">🔥</span>
+        <h3>No distractions yet</h3>
+        <p>Create your first distraction streak. You can log a slip whenever you get distracted.</p>
+        <button class="exam-empty-btn" onclick="openDistractionModal()">+ Log Distraction</button>
+      </div>`;
+    return;
+  }
+
+  if (addBtn) addBtn.hidden = false;
+
+  const completedNow = [];
+  const cardData = distractions.map(distraction => {
+    const state = distractionCycleState(distraction);
+    if (state.completedCycles > 0) {
+      distraction.streak_start_date = state.streakStart;
+      distraction.completed_count = state.completed;
+      persistDistractionCycle(distraction);
+      completedNow.push(distraction.name);
+    }
+
+    const events = distractionEventsFor(distraction.id).slice(0, 4);
+    const eventsHtml = events.length ? events.map(event => `
+      <div class="distraction-log-item">
+        <strong>${formatDistractionDate(event.entry_date)}</strong>
+        ${event.note ? `<span>${escapeHtml(event.note)}</span>` : ''}
+      </div>`).join('') : '<div class="distraction-no-events">No slips logged yet.</div>';
+
+    return { distraction, state, eventsHtml };
+  });
+
+  if (strip) {
+    strip.innerHTML = cardData.map(({ distraction, state }) => `
+      <button type="button" class="distraction-streak-tile${state.streak ? '' : ' is-reset'}" onclick="animateDistractionFire(this)" title="Tap to animate">
+        <span class="tile-name">${escapeHtml(distraction.name)}</span>
+        <span class="tile-fire"><span class="distraction-fire">🔥</span><strong>${state.streak}</strong></span>
+      </button>`).join('');
+  }
+
+  container.innerHTML = cardData.map(({ distraction, state, eventsHtml }) => `
+      <div class="distraction-card">
+        <div class="distraction-card-top">
+          <div class="distraction-info">
+            <button type="button" class="distraction-name-btn" onclick="toggleDistractionLogs('${distraction.id}', this)" aria-expanded="false" title="Show logged slips">
+              <span class="distraction-name">${escapeHtml(distraction.name)}</span>
+            </button>
+            <div class="distraction-meta">Target ${state.target} days · ${state.completed} done</div>
+            ${distraction.note ? `<div class="distraction-note">${escapeHtml(distraction.note)}</div>` : ''}
+          </div>
+          <button type="button" class="distraction-streak${state.streak ? '' : ' is-reset'}" onclick="animateDistractionFire(this)" title="Tap to animate">
+            <span class="distraction-fire">🔥</span>
+            <strong>${state.streak}</strong>
+            <span class="distraction-streak-label">streak</span>
+          </button>
+        </div>
+        <div class="distraction-actions">
+          <button class="distraction-slip-btn" onclick="openDistractionEventModal('${distraction.id}')">😵 I Got Distracted</button>
+          <button class="distraction-edit-btn" onclick="openDistractionModal('${distraction.id}')" aria-label="Edit distraction" title="Edit">✏️</button>
+          <button class="distraction-delete-btn" onclick="deleteDistraction('${distraction.id}')" aria-label="Delete distraction" title="Delete">🗑️</button>
+        </div>
+        <div class="distraction-logs" id="distraction-logs-${distraction.id}" hidden>${eventsHtml}</div>
+      </div>`).join('');
+
+  if (completedNow.length) celebrateDistractionTargets(completedNow);
+}
+
+function showDistractionError(message) {
+  const el = document.getElementById('distractionError');
+  el.textContent = message;
+  el.hidden = false;
+}
+
+function openDistractionModal(id) {
+  editingDistractionId = id || null;
+  const distraction = id ? distractions.find(item => item.id === id) : null;
+  document.getElementById('distractionModalTitle').textContent = distraction ? 'Edit Distraction' : 'Log Distraction';
+  document.getElementById('distractionName').value = distraction ? distraction.name || '' : '';
+  document.getElementById('distractionStartDate').value = distraction ? distraction.start_date || '' : localDateString();
+  document.getElementById('distractionTargetDays').value = distraction ? distraction.target_days || '' : '';
+  document.getElementById('distractionNote').value = distraction ? distraction.note || '' : '';
+  document.getElementById('distractionError').hidden = true;
+  document.getElementById('distractionModal').classList.add('show');
+  document.getElementById('distractionName').focus();
+}
+
+function closeDistractionModal() {
+  document.getElementById('distractionModal').classList.remove('show');
+}
+
+function showEventError(message) {
+  const el = document.getElementById('eventError');
+  el.textContent = message;
+  el.hidden = false;
+}
+
+function openDistractionEventModal(id) {
+  const distraction = distractions.find(item => item.id === id);
+  if (!distraction) return;
+  eventDistractionId = id;
+  document.getElementById('eventDistractionName').value = distraction.name || '';
+  document.getElementById('eventDate').value = localDateString();
+  document.getElementById('eventNote').value = '';
+  document.getElementById('eventError').hidden = true;
+  document.getElementById('distractionEventModal').classList.add('show');
+  document.getElementById('eventDate').focus();
+}
+
+function closeDistractionEventModal() {
+  document.getElementById('distractionEventModal').classList.remove('show');
+}
+
+async function saveDistraction() {
+  const name = document.getElementById('distractionName').value.trim();
+  const startDate = document.getElementById('distractionStartDate').value;
+  const targetDays = parseInt(document.getElementById('distractionTargetDays').value, 10);
+  const note = document.getElementById('distractionNote').value.trim();
+  const saveBtn = document.querySelector('#distractionModal .save-btn');
+
+  document.getElementById('distractionError').hidden = true;
+  if (!name) return showDistractionError('Please enter a distraction name.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || isNaN(new Date(startDate + 'T00:00:00').getTime())) return showDistractionError('Please select a valid start date.');
+  if (!targetDays || targetDays < 2 || targetDays > 3650) return showDistractionError('Target days must be between 2 and 3650.');
+
+  saveBtn.disabled = true;
+  saveBtn.textContent = 'Saving...';
+
+  try {
+    if (editingDistractionId) {
+      const existing = distractions.find(item => item.id === editingDistractionId);
+      const payload = { name, start_date: startDate, target_days: targetDays, note: note || null };
+      if (existing && existing.start_date !== startDate) {
+        payload.streak_start_date = startDate;
+        payload.completed_count = 0;
+      }
+      const { data, error } = await window.supabase.from('distractions').update(payload).eq('id', editingDistractionId).eq('user_id', currentUser.id).select().single();
+      if (error) throw error;
+      const idx = distractions.findIndex(item => item.id === editingDistractionId);
+      if (idx !== -1) distractions[idx] = { ...distractions[idx], ...data };
+    } else {
+      const { data, error } = await window.supabase.from('distractions').insert({
+        user_id: currentUser.id,
+        name,
+        start_date: startDate,
+        target_days: targetDays,
+        note: note || null,
+        streak_start_date: startDate,
+        completed_count: 0
+      }).select().single();
+      if (error) throw error;
+      distractions.unshift(data);
+    }
+
+    editingDistractionId = null;
+    closeDistractionModal();
+    renderDistractions();
+    showToast('Distraction saved.');
+  } catch (error) {
+    showDistractionError('Failed to save distraction: ' + error.message);
+  } finally {
+    saveBtn.disabled = false;
+    saveBtn.textContent = 'Save Distraction';
+  }
+}
+
+async function deleteDistraction(id) {
+  if (!confirm('Delete this distraction and its streak history?')) return;
+  try {
+    const { error } = await window.supabase.from('distractions').delete().eq('id', id).eq('user_id', currentUser.id);
+    if (error) throw error;
+    distractions = distractions.filter(item => item.id !== id);
+    distractionEvents = distractionEvents.filter(event => event.distraction_id !== id);
+    renderDistractions();
+  } catch (error) {
+    showToast('Failed to delete distraction: ' + error.message);
+  }
+}
+
+async function saveDistractionEvent() {
+  const distractionId = eventDistractionId;
+  const date = document.getElementById('eventDate').value;
+  const note = document.getElementById('eventNote').value.trim();
+  const distraction = distractions.find(item => item.id === distractionId);
+  const saveBtn = document.querySelector('#distractionEventModal .save-btn');
+
+  document.getElementById('eventError').hidden = true;
+  if (!distraction) return closeDistractionEventModal();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(new Date(date + 'T00:00:00').getTime())) return showEventError('Please select a valid date.');
+  if (date > localDateString()) return showEventError('Distraction slips cannot be logged for a future date.');
+  if (date < distraction.start_date) return showEventError('The slip date cannot be before the start date.');
+
+  saveBtn.disabled = true;
+  saveBtn.textContent = 'Saving...';
+
+  try {
+    const existing = distractionEvents.find(event => event.distraction_id === distractionId && event.entry_date === date);
+    let event;
+    if (existing) {
+      const { data, error } = await window.supabase.from('distraction_events').update({ note: note || null }).eq('id', existing.id).eq('user_id', currentUser.id).select().single();
+      if (error) throw error;
+      event = data;
+      const idx = distractionEvents.findIndex(item => item.id === existing.id);
+      if (idx !== -1) distractionEvents[idx] = event;
+    } else {
+      const { data, error } = await window.supabase.from('distraction_events').insert({
+        user_id: currentUser.id,
+        distraction_id: distractionId,
+        entry_date: date,
+        note: note || null
+      }).select().single();
+      if (error) throw error;
+      event = data;
+      distractionEvents.unshift(event);
+    }
+
+    const currentStart = distraction.streak_start_date || distraction.start_date;
+    const shouldReset = event.entry_date >= currentStart;
+    if (shouldReset) {
+      const newStart = addDaysToDateString(event.entry_date, 1);
+      const completedCount = (parseInt(distraction.completed_count, 10) || 0) + completedCyclesBeforeDate(distraction, event.entry_date);
+      const { error } = await window.supabase.from('distractions').update({ streak_start_date: newStart, completed_count: completedCount }).eq('id', distractionId).eq('user_id', currentUser.id);
+      if (error) throw error;
+      distraction.streak_start_date = newStart;
+      distraction.completed_count = completedCount;
+    }
+
+    eventDistractionId = null;
+    closeDistractionEventModal();
+    renderDistractions();
+    showToast(shouldReset ? 'Distraction logged. Streak reset.' : 'Distraction logged.');
+  } catch (error) {
+    showEventError('Failed to log distraction: ' + error.message);
+  } finally {
+    saveBtn.disabled = false;
+    saveBtn.textContent = 'Log & Reset';
+  }
 }
 
 // Toast notification system (replaces browser alerts)
