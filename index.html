@@ -55,8 +55,8 @@
     @keyframes lotusFadeIn{0%{opacity:0;transform:scale(.85) translateY(-20px)}100%{opacity:1;transform:scale(1) translateY(0)}}
         @keyframes titleFade{0%,70%{opacity:0}100%{opacity:.85}}
   </style>
-  <link rel="preload" href="styles.min.css?v=108" as="style" onload="this.onload=null;this.rel='stylesheet'">
-  <noscript><link rel="stylesheet" href="styles.min.css?v=108"></noscript>
+  <link rel="preload" href="styles.min.css?v=113" as="style" onload="this.onload=null;this.rel='stylesheet'">
+  <noscript><link rel="stylesheet" href="styles.min.css?v=113"></noscript>
 </head>
 <body>
 
@@ -1050,6 +1050,7 @@
           </div>
         </div>
         <div class="form-group"><span class="form-label">Select Days *</span><div class="days-selector">
+          <label class="select-all-label"><input type="checkbox" id="templateTaskSelectAllDays" class="select-all-input" onchange="toggleAllTemplateTaskDays(this.checked)"> All Days</label>
           <label><input type="checkbox" value="Sunday"> Sun</label>
           <label><input type="checkbox" value="Monday"> Mon</label>
           <label><input type="checkbox" value="Tuesday"> Tue</label>
@@ -1305,6 +1306,6 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js" defer></script>
   <div id="toastContainer" class="toast-container"></div>
   <script src="js/config.js?v=5" defer></script>
-  <script src="script.min.js?v=108" defer></script>
+  <script src="script.min.js?v=109" defer></script>
 </body>
 </html>

@@ -981,7 +981,7 @@ function openTaskModal(date) {
   document.getElementById('modalTaskRepetition').value = 'once';
   document.getElementById('modalTaskDate').value = date || localDateString();
   document.getElementById('modalTaskDueDate').value = '';
-  document.querySelectorAll('.days-selector input').forEach(c => c.checked = false);
+  document.querySelectorAll('#taskModal .days-selector input').forEach(c => c.checked = false);
   toggleCustomDays();
   document.getElementById('taskModal').classList.add('show');
   document.getElementById('modalTaskName').focus();
@@ -998,7 +998,7 @@ function openEditTaskModal(id) {
   document.getElementById('modalTaskRepetition').value = task.recurrence_type || 'once';
   document.getElementById('modalTaskDate').value = task.start_date || localDateString();
   document.getElementById('modalTaskDueDate').value = task.due_date || '';
-  document.querySelectorAll('.days-selector input').forEach(c => c.checked = (task.custom_days || []).includes(c.value));
+  document.querySelectorAll('#taskModal .days-selector input').forEach(c => c.checked = (task.custom_days || []).includes(c.value));
   toggleCustomDays();
   document.getElementById('taskModal').classList.add('show');
 }
@@ -1017,7 +1017,7 @@ async function saveTaskFromModal() {
   const recurrence = document.getElementById('modalTaskRepetition').value;
   const dueDate = document.getElementById('modalTaskDueDate').value || null;
   const taskDate = document.getElementById('modalTaskDate').value;
-  const customDays = [...document.querySelectorAll('.days-selector input:checked')].map(c => c.value);
+  const customDays = [...document.querySelectorAll('#taskModal .days-selector input:checked')].map(c => c.value);
 
   if (!text) return showToast('Please enter a task name.');
   if (recurrence === 'custom' && !customDays.length) return showToast('Please select at least one day.');
@@ -2044,6 +2044,12 @@ async function deleteCurrentTemplate() {
   }
 }
 
+function toggleAllTemplateTaskDays(checked) {
+  document.querySelectorAll('#addTemplateTaskModal .days-selector input[type="checkbox"]:not(.select-all-input)').forEach(c => {
+    c.checked = checked;
+  });
+}
+
 function openAddTemplateTaskModal() {
   editingTemplateTaskId = null;
   document.getElementById('templateTaskModalTitle').textContent = 'Add Task to Template';
@@ -2052,6 +2058,9 @@ function openAddTemplateTaskModal() {
   document.getElementById('templateTaskStartTime').value = '';
   document.getElementById('templateTaskEndTime').value = '';
   document.querySelectorAll('#addTemplateTaskModal .days-selector input').forEach(c => c.checked = false);
+  const selectAll = document.getElementById('templateTaskSelectAllDays');
+  selectAll.checked = false;
+  selectAll.indeterminate = false;
   document.getElementById('templateTaskError').hidden = true;
   document.getElementById('addTemplateTaskModal').classList.add('show');
   document.getElementById('templateTaskName').focus();
@@ -2071,9 +2080,13 @@ function openEditTemplateTaskModal(taskId) {
   document.getElementById('templateTaskPriority').value = task.priority || 'medium';
   document.getElementById('templateTaskStartTime').value = task.start_time || '';
   document.getElementById('templateTaskEndTime').value = task.end_time || '';
-  document.querySelectorAll('#addTemplateTaskModal .days-selector input').forEach(c => {
+  const dayInputs = [...document.querySelectorAll('#addTemplateTaskModal .days-selector input[type="checkbox"]:not(.select-all-input)')];
+  dayInputs.forEach(c => {
     c.checked = (task.selected_days || []).includes(c.value);
   });
+  const selectAll = document.getElementById('templateTaskSelectAllDays');
+  selectAll.checked = dayInputs.length > 0 && dayInputs.every(c => c.checked);
+  selectAll.indeterminate = dayInputs.some(c => c.checked) && !selectAll.checked;
   document.getElementById('templateTaskError').hidden = true;
   document.getElementById('addTemplateTaskModal').classList.add('show');
 }
@@ -2085,7 +2098,7 @@ async function saveTemplateTask() {
   const priority = document.getElementById('templateTaskPriority').value;
   const startTime = document.getElementById('templateTaskStartTime').value;
   const endTime = document.getElementById('templateTaskEndTime').value;
-  const selectedDays = [...document.querySelectorAll('#addTemplateTaskModal .days-selector input:checked')].map(c => c.value);
+  const selectedDays = [...document.querySelectorAll('#addTemplateTaskModal .days-selector input[type="checkbox"]:checked:not(.select-all-input)')].map(c => c.value);
 
   if (!taskName) return showToast('Please enter a task name.');
   if (!selectedDays.length) return showToast('Please select at least one day.');
@@ -4570,6 +4583,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   const signupConfirmPassword = document.getElementById('signupConfirmPassword');
   if (signupConfirmPassword) {
     signupConfirmPassword.addEventListener('input', checkPasswordMatch);
+  }
+
+  // Keep the template task "All Days" checkbox in sync with individual day selections
+  const addTemplateTaskModal = document.getElementById('addTemplateTaskModal');
+  if (addTemplateTaskModal) {
+    addTemplateTaskModal.addEventListener('change', e => {
+      if (e.target.classList.contains('select-all-input')) return;
+      const dayInputs = [...addTemplateTaskModal.querySelectorAll('.days-selector input[type="checkbox"]:not(.select-all-input)')];
+      const selectAll = document.getElementById('templateTaskSelectAllDays');
+      selectAll.checked = dayInputs.length > 0 && dayInputs.every(c => c.checked);
+      selectAll.indeterminate = dayInputs.some(c => c.checked) && !selectAll.checked;
+    });
   }
 
   if (!window.supabase || !window.supabase.auth) {
